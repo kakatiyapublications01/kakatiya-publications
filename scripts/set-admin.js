@@ -61,7 +61,11 @@ async function run() {
 
   try {
     const user = await auth.getUserByEmail(targetEmail);
-    await auth.setCustomUserClaims(user.uid, { admin: true });
+    // Preserve any existing custom claims; only add/refresh `admin`.
+    await auth.setCustomUserClaims(user.uid, {
+      ...(user.customClaims ?? {}),
+      admin: true,
+    });
     console.log(`\n✅ SUCCESSFULLY SET ADMIN CLAIM (admin: true) for user: ${targetEmail} (${user.uid})\n`);
   } catch (error) {
     console.error("Error setting admin claim:", error.message);

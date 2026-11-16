@@ -9,12 +9,9 @@ import { Badge } from "@/components/ui/badge";
 import { Announcement } from "@/types";
 import {
   getAllAnnouncementsAdmin,
-  createAnnouncement,
-  updateAnnouncement,
-  toggleAnnouncementActive,
-  deleteAnnouncement,
 } from "@/lib/firebase/announcements";
 import { uploadPosterImage } from "@/lib/firebase/storage";
+import { getAdminIdToken } from "@/lib/firebase/auth";
 import {
   createAnnouncementAction,
   updateAnnouncementAction,
@@ -186,8 +183,9 @@ function AdminAnnouncementsContent() {
         }
       }
 
-      // 1. Try Server Action for reliable server-side Firebase Admin execution
-      const actionResult = await createAnnouncementAction({
+      // Server Actions are the only privileged mutation path.
+      const idToken = await getAdminIdToken();
+      const actionResult = await createAnnouncementAction(idToken, {
         title: formTitle.trim(),
         content: formContent.trim(),
         imageUrl: finalImageUrl || undefined,
@@ -195,23 +193,13 @@ function AdminAnnouncementsContent() {
         authorName: formAuthor.trim() || undefined,
       });
 
-      if (actionResult.success) {
-        showSuccess("ప్రకటన విజయవంతంగా ప్రచురించబడింది! (Announcement published successfully)");
-        setShowAddModal(false);
-        await loadAnnouncements();
-      } else {
-        // Fallback to client-side Firestore function
-        await createAnnouncement({
-          title: formTitle.trim(),
-          content: formContent.trim(),
-          imageUrl: finalImageUrl || undefined,
-          isActive: formIsActive,
-          authorName: formAuthor.trim() || undefined,
-        });
-        showSuccess("ప్రకటన విజయవంతంగా ప్రచురించబడింది! (Client Firestore)");
-        setShowAddModal(false);
-        await loadAnnouncements();
+      if (!actionResult.success) {
+        throw new Error(actionResult.error || "ప్రకటన ప్రచురించడంలో లోపం సంభవించింది.");
       }
+
+      showSuccess("ప్రకటన విజయవంతంగా ప్రచురించబడింది! (Announcement published successfully)");
+      setShowAddModal(false);
+      await loadAnnouncements();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "ప్రకటన ప్రచురించడంలో లోపం సంభవించింది.";
       setFormError(msg);
@@ -253,7 +241,8 @@ function AdminAnnouncementsContent() {
         finalImageUrl = await uploadPosterImage(editImageFile, "announcements");
       }
 
-      const res = await updateAnnouncementAction(editingItem.id, {
+      const editIdToken = await getAdminIdToken();
+      const res = await updateAnnouncementAction(editIdToken, editingItem.id, {
         title: editTitle.trim(),
         content: editContent.trim(),
         authorName: editAuthor.trim() || undefined,
@@ -261,19 +250,11 @@ function AdminAnnouncementsContent() {
         imageUrl: finalImageUrl || null,
       });
 
-      if (res.success) {
-        showSuccess("ప్రకటన విజయవంతంగా నవీకరించబడింది! (Updated successfully)");
-      } else {
-        await updateAnnouncement(editingItem.id, {
-          title: editTitle.trim(),
-          content: editContent.trim(),
-          authorName: editAuthor.trim() || undefined,
-          isActive: editIsActive,
-          imageUrl: finalImageUrl || undefined,
-        });
-        showSuccess("ప్రకటన విజయవంతంగా నవీకరించబడింది!");
+      if (!res.success) {
+        throw new Error(res.error || "నవీకరణలో లోపం సంభవించింది.");
       }
 
+      showSuccess("ప్రకటన విజయవంతంగా నవీకరించబడింది! (Updated successfully)");
       setEditingItem(null);
       await loadAnnouncements();
     } catch (err: unknown) {
@@ -286,21 +267,27 @@ function AdminAnnouncementsContent() {
 
   // Toggle Active
   const handleToggleActive = async (item: Announcement) => {
-    try {
-      const newStatus = !item.isActive;
-      // Optimistic update
-      setAnnouncements((prev) =>
-        prev.map((a) => (a.id === item.id ? { ...a, isActive: newStatus } : a))
-      );
+    const previous = announcements;
+    const newStatus = !item.isActive;
+    // Optimistic update
+    setAnnouncements((prev) =>
+      prev.map((a) => (a.id === item.id ? { ...a, isActive: newStatus } : a))
+    );
 
-      const res = await toggleAnnouncementActiveAction(item.id, newStatus);
+    try {
+      const idToken = await getAdminIdToken();
+      const res = await toggleAnnouncementActiveAction(idToken, item.id, newStatus);
       if (!res.success) {
-        await toggleAnnouncementActive(item.id, newStatus);
+        // Restore the pre-mutation list; never retry through the client SDK.
+        setAnnouncements(previous);
+        setError(res.error || "స్థితి మార్చడంలో లోపం సంభవించింది.");
+        return;
       }
       showSuccess(`ప్రకటన ${newStatus ? "ప్రచురించబడింది (Activated)" : "నిలిపివేయబడింది (Deactivated)"}`);
     } catch (err) {
+      setAnnouncements(previous);
       console.error("Status toggle error:", err);
-      loadAnnouncements();
+      setError(err instanceof Error ? err.message : "స్థితి మార్చడంలో లోపం సంభవించింది.");
     }
   };
 
@@ -308,9 +295,11 @@ function AdminAnnouncementsContent() {
   const handleDelete = async (id: string) => {
     try {
       setDeletingId(id);
-      const res = await deleteAnnouncementAction(id);
+      const idToken = await getAdminIdToken();
+      const res = await deleteAnnouncementAction(idToken, id);
       if (!res.success) {
-        await deleteAnnouncement(id);
+        setError(res.error || "తొలగించడంలో లోపం సంభవించింది.");
+        return;
       }
       setAnnouncements((prev) => prev.filter((a) => a.id !== id));
       showSuccess("ప్రకటన తొలగించబడింది (Announcement deleted)");

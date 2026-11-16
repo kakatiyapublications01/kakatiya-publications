@@ -9,12 +9,9 @@ import { Badge } from "@/components/ui/badge";
 import { Story, PublishStatus } from "@/types";
 import {
   getAllStoriesAdmin,
-  createStory,
-  updateStory,
-  updateStoryStatus,
-  deleteStory,
 } from "@/lib/firebase/stories";
 import { uploadPosterImage } from "@/lib/firebase/storage";
+import { getAdminIdToken } from "@/lib/firebase/auth";
 import {
   createStoryAction,
   updateStoryAction,
@@ -195,7 +192,9 @@ function AdminStoriesContent() {
         }
       }
 
-      const res = await createStoryAction({
+      // Server Actions are the only privileged mutation path.
+      const idToken = await getAdminIdToken();
+      const res = await createStoryAction(idToken, {
         title: formTitle.trim(),
         content: formContent.trim(),
         excerpt: formExcerpt.trim() || formContent.trim().slice(0, 160) + "...",
@@ -206,27 +205,13 @@ function AdminStoriesContent() {
         posterUrl: finalPosterUrl,
       });
 
-      if (res.success) {
-        showSuccess("Story published successfully!");
-        setShowAddModal(false);
-        await loadStories();
-      } else {
-        // Fallback to client-side Firestore
-        await createStory({
-          title: formTitle.trim(),
-          slug: formTitle.toLowerCase().replace(/[^\w\s-]/g, "").trim().replace(/\s+/g, "-") + `-${Date.now().toString(36)}`,
-          content: formContent.trim(),
-          excerpt: formExcerpt.trim() || formContent.trim().slice(0, 160) + "...",
-          category: formCategory,
-          date: formDate,
-          author: formAuthor.trim(),
-          status: formStatus,
-          posterUrl: finalPosterUrl,
-        });
-        showSuccess("Story published successfully!");
-        setShowAddModal(false);
-        await loadStories();
+      if (!res.success) {
+        throw new Error(res.error || "Error creating story.");
       }
+
+      showSuccess("Story published successfully!");
+      setShowAddModal(false);
+      await loadStories();
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Error creating story.";
       setFormError(msg);
@@ -269,7 +254,8 @@ function AdminStoriesContent() {
         finalPosterUrl = await uploadPosterImage(editImageFile, "posters");
       }
 
-      const res = await updateStoryAction(editingStory.id, {
+      const editIdToken = await getAdminIdToken();
+      const res = await updateStoryAction(editIdToken, editingStory.id, {
         title: editTitle.trim(),
         content: editContent.trim(),
         excerpt: editExcerpt.trim() || editContent.trim().slice(0, 160) + "...",
@@ -280,22 +266,11 @@ function AdminStoriesContent() {
         posterUrl: finalPosterUrl,
       });
 
-      if (res.success) {
-        showSuccess("Story updated successfully!");
-      } else {
-        await updateStory(editingStory.id, {
-          title: editTitle.trim(),
-          content: editContent.trim(),
-          excerpt: editExcerpt.trim() || editContent.trim().slice(0, 160) + "...",
-          category: editCategory,
-          date: editDate,
-          author: editAuthor.trim(),
-          status: editStatus,
-          posterUrl: finalPosterUrl,
-        });
-        showSuccess("Story updated successfully!");
+      if (!res.success) {
+        throw new Error(res.error || "Error updating story.");
       }
 
+      showSuccess("Story updated successfully!");
       setEditingStory(null);
       await loadStories();
     } catch (err: unknown) {
@@ -307,27 +282,36 @@ function AdminStoriesContent() {
   };
 
   const handleStatusChange = async (item: Story, newStatus: PublishStatus) => {
+    const previous = stories;
+    setStories((prev) =>
+      prev.map((s) => (s.id === item.id ? { ...s, status: newStatus } : s))
+    );
+
     try {
-      setStories((prev) =>
-        prev.map((s) => (s.id === item.id ? { ...s, status: newStatus } : s))
-      );
-      const res = await updateStoryStatusAction(item.id, newStatus);
+      const idToken = await getAdminIdToken();
+      const res = await updateStoryStatusAction(idToken, item.id, newStatus);
       if (!res.success) {
-        await updateStoryStatus(item.id, newStatus);
+        // Restore the pre-mutation list; never retry through the client SDK.
+        setStories(previous);
+        setError(res.error || "Error updating story status.");
+        return;
       }
       showSuccess(`Status changed to ${newStatus}`);
     } catch (err) {
+      setStories(previous);
       console.error("Status change error:", err);
-      loadStories();
+      setError(err instanceof Error ? err.message : "Error updating story status.");
     }
   };
 
   const handleDelete = async (id: string) => {
     try {
       setDeletingId(id);
-      const res = await deleteStoryAction(id);
+      const idToken = await getAdminIdToken();
+      const res = await deleteStoryAction(idToken, id);
       if (!res.success) {
-        await deleteStory(id);
+        setError(res.error || "Error deleting story.");
+        return;
       }
       setStories((prev) => prev.filter((s) => s.id !== id));
       showSuccess("Story deleted successfully");

@@ -4,24 +4,19 @@ import React, { useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/context/auth-context";
 
-// Admin email whitelist — these emails bypass the Firebase admin claim check
-const ADMIN_EMAILS = [
-  "sanjay@kakatiyapublications.com",
-  "admin@kakatiyapulse.com",
-];
-
+/**
+ * Navigation guard only. It never grants privileges: privileged mutations are
+ * authorized server-side from the verified `admin` custom claim.
+ */
 export function AdminGuard({ children }: { children: React.ReactNode }) {
   const { user, isAdmin, loading } = useAuth();
   const router = useRouter();
 
-  const isWhitelisted = ADMIN_EMAILS.includes(user?.email ?? "");
-  const hasAccess = isAdmin || isWhitelisted;
-
   useEffect(() => {
-    if (!loading && (!user || !hasAccess)) {
+    if (!loading && (!user || !isAdmin)) {
       router.push("/admin/login");
     }
-  }, [user, hasAccess, loading, router]);
+  }, [user, isAdmin, loading, router]);
 
   if (loading) {
     return (
@@ -34,7 +29,7 @@ export function AdminGuard({ children }: { children: React.ReactNode }) {
     );
   }
 
-  if (!user || !hasAccess) {
+  if (!user || !isAdmin) {
     return null;
   }
 

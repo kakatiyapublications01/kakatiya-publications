@@ -1,6 +1,10 @@
 import { getApps, initializeApp, cert, App } from "firebase-admin/app";
 import { getAuth, DecodedIdToken } from "firebase-admin/auth";
 import { getFirestore } from "firebase-admin/firestore";
+import {
+  authorizeAdmin,
+  AuthorizationError,
+} from "@/lib/server/authorization";
 
 function getAdminApp(): App {
   const existingApps = getApps();
@@ -33,6 +37,46 @@ export const adminApp = getAdminApp();
 export const adminAuth = getAuth(adminApp);
 export const adminDb = getFirestore(adminApp);
 
+/**
+ * Verifies a Firebase ID token and requires the server-issued `admin` claim.
+ * Checks revocation and rejects missing, malformed, expired, or non-admin
+ * tokens. This is the single authorization gate for privileged server code.
+ */
+export async function requireAdmin(idToken: unknown): Promise<DecodedIdToken> {
+  return authorizeAdmin(idToken, async (token) => {
+    try {
+      // `true` checks revocation as well as signature and expiry.
+      const decoded = await adminAuth.verifyIdToken(token, true);
+      return { ok: true, admin: decoded.admin === true, token: decoded };
+    } catch (err: unknown) {
+      const code =
+        typeof err === "object" && err !== null && "code" in err
+          ? String((err as { code?: unknown }).code ?? "")
+          : "";
+      return {
+        ok: false,
+        reason: code === "auth/id-token-expired" ? "expired" : "invalid",
+      };
+    }
+  });
+}
+
+export async function verifyAdminIdToken(idToken: unknown): Promise<{
+  isValid: boolean;
+  token?: DecodedIdToken;
+  error?: string;
+}> {
+  try {
+    const token = await requireAdmin(idToken);
+    return { isValid: true, token };
+  } catch (err: unknown) {
+    return {
+      isValid: false,
+      error: err instanceof AuthorizationError ? err.message : "Token verification failed.",
+    };
+  }
+}
+
 export async function verifyAdminToken(authHeader?: string | null): Promise<{
   isValid: boolean;
   token?: DecodedIdToken;
@@ -42,19 +86,10 @@ export async function verifyAdminToken(authHeader?: string | null): Promise<{
     return { isValid: false, error: "Missing or malformed Authorization header." };
   }
 
-  const idToken = authHeader.split("Bearer ")[1]?.trim();
+  const idToken = authHeader.slice("Bearer ".length).trim();
   if (!idToken) {
     return { isValid: false, error: "No bearer token provided." };
   }
 
-  try {
-    const decodedToken = await adminAuth.verifyIdToken(idToken);
-    if (!decodedToken.admin) {
-      return { isValid: false, error: "Access denied. Admin privileges required." };
-    }
-    return { isValid: true, token: decodedToken };
-  } catch (err: unknown) {
-    const errorMessage = err instanceof Error ? err.message : "Token verification failed.";
-    return { isValid: false, error: errorMessage };
-  }
+  return verifyAdminIdToken(idToken);
 }

@@ -26,7 +26,11 @@ try {
   const user = await auth.getUserByEmail(email);
   console.log(`Found user: ${user.uid} (${user.email})`);
 
-  await auth.setCustomUserClaims(user.uid, { admin: true });
+  // Preserve any existing custom claims; only add/refresh `admin`.
+  await auth.setCustomUserClaims(user.uid, {
+    ...(user.customClaims ?? {}),
+    admin: true,
+  });
   console.log(`✅ Admin claim set successfully for ${email}`);
 
   // Verify

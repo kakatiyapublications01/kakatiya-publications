@@ -1,13 +1,38 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { adminDb } from "@/lib/firebase/admin";
+import { adminDb, requireAdmin } from "@/lib/firebase/admin";
+import { AuthorizationError } from "@/lib/server/authorization";
+import {
+  optionalEnum,
+  optionalString,
+  optionalUrl,
+  requiredId,
+  requiredString,
+  ValidationError,
+} from "@/lib/server/input-validation";
 import { PublishStatus, Story } from "@/types";
 
 export interface StoryActionResponse {
   success: boolean;
   id?: string;
   error?: string;
+}
+
+const GENERIC_ERROR = "Unable to complete the request.";
+const CATEGORIES: readonly Story["category"][] = [
+  "Editorial",
+  "Message",
+  "Cultural",
+  "Feature",
+  "Event",
+];
+const STATUSES: readonly PublishStatus[] = ["published", "draft", "archived"];
+
+function toClientError(err: unknown): string {
+  if (err instanceof AuthorizationError) return "Unauthorized.";
+  if (err instanceof ValidationError) return err.message;
+  return GENERIC_ERROR;
 }
 
 function generateSlug(title: string): string {
@@ -19,38 +44,47 @@ function generateSlug(title: string): string {
   return `${base || "story"}-${Date.now().toString(36)}`;
 }
 
-export async function createStoryAction(data: {
-  title: string;
-  slug?: string;
-  posterUrl?: string;
-  content: string;
-  excerpt: string;
-  category: Story["category"];
-  date: string;
-  author?: string;
-  status: PublishStatus;
-}): Promise<StoryActionResponse> {
+export async function createStoryAction(
+  idToken: string,
+  data: {
+    title: string;
+    slug?: string;
+    posterUrl?: string;
+    content: string;
+    excerpt: string;
+    category: Story["category"];
+    date: string;
+    author?: string;
+    status: PublishStatus;
+  }
+): Promise<StoryActionResponse> {
   try {
-    if (!data.title?.trim()) {
-      return { success: false, error: "Story title is required." };
-    }
-    if (!data.content?.trim()) {
-      return { success: false, error: "Story content is required." };
-    }
+    // Authorization must happen before any privileged work.
+    await requireAdmin(idToken);
+
+    const title = requiredString(data?.title, "Story title", 200);
+    const content = requiredString(data?.content, "Story content", 200_000);
+    const excerpt = optionalString(data?.excerpt, "Excerpt", 2_000);
+    const category = optionalEnum(data?.category, CATEGORIES, "Category");
+    const status = optionalEnum(data?.status, STATUSES, "Status") ?? "published";
+    const date = optionalString(data?.date, "Date", 40);
+    const author = optionalString(data?.author, "Author", 200);
+    const posterUrl = optionalUrl(data?.posterUrl, "Poster URL");
+    const slugInput = optionalString(data?.slug, "Slug", 200);
 
     const now = new Date().toISOString();
-    const slug = data.slug?.trim() || generateSlug(data.title);
+    const slug = slugInput || generateSlug(title);
 
     const docData: Record<string, unknown> = {
-      title: data.title.trim(),
+      title,
       slug,
-      posterUrl: data.posterUrl?.trim() || "",
-      content: data.content.trim(),
-      excerpt: data.excerpt?.trim() || data.content.trim().slice(0, 150) + "...",
-      category: data.category || "Editorial",
-      date: data.date || now.split("T")[0],
-      author: data.author?.trim() || "KakatiyaPulse Editorial Board",
-      status: data.status || "published",
+      posterUrl: posterUrl || "",
+      content,
+      excerpt: excerpt || content.slice(0, 150) + "...",
+      category: category ?? "Editorial",
+      date: date || now.split("T")[0],
+      author: author || "KakatiyaPulse Editorial Board",
+      status,
       createdAt: now,
       updatedAt: now,
     };
@@ -63,56 +97,81 @@ export async function createStoryAction(data: {
 
     return { success: true, id: docRef.id };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to create story.";
-    console.error("Error in createStoryAction:", err);
-    return { success: false, error: message };
+    console.error("[actions/stories] create failed:", err);
+    return { success: false, error: toClientError(err) };
   }
 }
 
 export async function updateStoryAction(
+  idToken: string,
   id: string,
   data: Partial<Omit<Story, "id" | "createdAt">>
 ): Promise<StoryActionResponse> {
   try {
-    if (!id) return { success: false, error: "Story ID is missing." };
+    await requireAdmin(idToken);
 
+    const storyId = requiredId(id, "Story ID");
     const updatePayload: Record<string, unknown> = {
       updatedAt: new Date().toISOString(),
     };
 
-    if (data.title !== undefined) updatePayload.title = data.title.trim();
-    if (data.slug !== undefined) updatePayload.slug = data.slug.trim();
-    if (data.posterUrl !== undefined) updatePayload.posterUrl = data.posterUrl.trim();
-    if (data.content !== undefined) updatePayload.content = data.content.trim();
-    if (data.excerpt !== undefined) updatePayload.excerpt = data.excerpt.trim();
-    if (data.category !== undefined) updatePayload.category = data.category;
-    if (data.date !== undefined) updatePayload.date = data.date;
-    if (data.author !== undefined) updatePayload.author = data.author.trim();
-    if (data.status !== undefined) updatePayload.status = data.status;
+    if (data?.title !== undefined) {
+      updatePayload.title = optionalString(data.title, "Title", 200) ?? "";
+    }
+    if (data?.slug !== undefined) {
+      updatePayload.slug = optionalString(data.slug, "Slug", 200) ?? "";
+    }
+    if (data?.posterUrl !== undefined) {
+      updatePayload.posterUrl = optionalUrl(data.posterUrl, "Poster URL") ?? "";
+    }
+    if (data?.content !== undefined) {
+      updatePayload.content = optionalString(data.content, "Content", 200_000) ?? "";
+    }
+    if (data?.excerpt !== undefined) {
+      updatePayload.excerpt = optionalString(data.excerpt, "Excerpt", 2_000) ?? "";
+    }
+    if (data?.category !== undefined) {
+      updatePayload.category = optionalEnum(data.category, CATEGORIES, "Category");
+    }
+    if (data?.date !== undefined) {
+      updatePayload.date = optionalString(data.date, "Date", 40) ?? "";
+    }
+    if (data?.author !== undefined) {
+      updatePayload.author = optionalString(data.author, "Author", 200) ?? "";
+    }
+    if (data?.status !== undefined) {
+      updatePayload.status = optionalEnum(data.status, STATUSES, "Status");
+    }
 
-    await adminDb.collection("stories").doc(id).update(updatePayload);
+    await adminDb.collection("stories").doc(storyId).update(updatePayload);
 
     revalidatePath("/");
     revalidatePath("/stories");
     revalidatePath("/admin/stories");
 
-    return { success: true, id };
+    return { success: true, id: storyId };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to update story.";
-    console.error("Error in updateStoryAction:", err);
-    return { success: false, error: message };
+    console.error("[actions/stories] update failed:", err);
+    return { success: false, error: toClientError(err) };
   }
 }
 
 export async function updateStoryStatusAction(
+  idToken: string,
   id: string,
   status: PublishStatus
 ): Promise<StoryActionResponse> {
   try {
-    if (!id) return { success: false, error: "Story ID is missing." };
+    await requireAdmin(idToken);
 
-    await adminDb.collection("stories").doc(id).update({
-      status,
+    const storyId = requiredId(id, "Story ID");
+    const nextStatus = optionalEnum(status, STATUSES, "Status");
+    if (nextStatus === undefined) {
+      throw new ValidationError("Status is required.");
+    }
+
+    await adminDb.collection("stories").doc(storyId).update({
+      status: nextStatus,
       updatedAt: new Date().toISOString(),
     });
 
@@ -120,28 +179,30 @@ export async function updateStoryStatusAction(
     revalidatePath("/stories");
     revalidatePath("/admin/stories");
 
-    return { success: true, id };
+    return { success: true, id: storyId };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to update story status.";
-    console.error("Error in updateStoryStatusAction:", err);
-    return { success: false, error: message };
+    console.error("[actions/stories] status update failed:", err);
+    return { success: false, error: toClientError(err) };
   }
 }
 
-export async function deleteStoryAction(id: string): Promise<StoryActionResponse> {
+export async function deleteStoryAction(
+  idToken: string,
+  id: string
+): Promise<StoryActionResponse> {
   try {
-    if (!id) return { success: false, error: "Story ID is missing." };
+    await requireAdmin(idToken);
 
-    await adminDb.collection("stories").doc(id).delete();
+    const storyId = requiredId(id, "Story ID");
+    await adminDb.collection("stories").doc(storyId).delete();
 
     revalidatePath("/");
     revalidatePath("/stories");
     revalidatePath("/admin/stories");
 
-    return { success: true, id };
+    return { success: true, id: storyId };
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Failed to delete story.";
-    console.error("Error in deleteStoryAction:", err);
-    return { success: false, error: message };
+    console.error("[actions/stories] delete failed:", err);
+    return { success: false, error: toClientError(err) };
   }
 }

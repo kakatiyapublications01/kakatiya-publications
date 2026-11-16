@@ -25,26 +25,35 @@ export async function logoutAdmin(): Promise<void> {
 export async function verifyUserAdminClaim(user: User | null): Promise<boolean> {
   if (!user) return false;
   try {
+    // refresh: true asks Firebase for the current server-issued claims.
     const tokenResult = await getIdTokenResult(user, true);
-    return Boolean(tokenResult.claims?.admin);
+    return tokenResult.claims?.admin === true;
   } catch (error) {
     console.error("Error verifying admin claim:", error);
     return false;
   }
 }
 
-// Admin email whitelist — these are treated as admin regardless of Firebase claims
-const ADMIN_EMAILS = [
-  "sanjay@kakatiyapublications.com",
-  "admin@kakatiyapulse.com",
-];
+/**
+ * Returns a fresh ID token for the signed-in administrator.
+ * This token is passed to Server Actions, which verify it server-side.
+ * It grants nothing by itself; the server checks the `admin` claim.
+ */
+export async function getAdminIdToken(): Promise<string> {
+  await ensureAdminAuth();
+  const user = auth.currentUser;
+  if (!user) {
+    throw new Error("You must be signed in as an administrator.");
+  }
+  return user.getIdToken();
+}
 
 export function subscribeAuthState(callback: (user: User | null, isAdmin: boolean) => void) {
   return onAuthStateChanged(auth, async (user) => {
     if (user) {
-      const claimAdmin = await verifyUserAdminClaim(user);
-      const whitelisted = ADMIN_EMAILS.includes(user.email ?? "");
-      callback(user, claimAdmin || whitelisted);
+      // Privileges come exclusively from verified server-issued custom claims.
+      const isAdmin = await verifyUserAdminClaim(user);
+      callback(user, isAdmin);
     } else {
       callback(null, false);
     }
@@ -64,4 +73,3 @@ export async function ensureAdminAuth(): Promise<void> {
     console.warn("ensureAdminAuth token refresh error:", error);
   }
 }
-

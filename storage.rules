@@ -6,12 +6,9 @@ service firebase.storage {
       return request.auth != null;
     }
 
+    // Authorization is claim-only. See firestore.rules for the migration note.
     function isAdmin() {
-      return isAuthenticated() && (
-        request.auth.token.admin == true ||
-        request.auth.token.email == "sanjay@kakatiyapublications.com" ||
-        request.auth.token.email == "admin@kakatiyapulse.com"
-      );
+      return isAuthenticated() && request.auth.token.admin == true;
     }
 
     function isValidPdf() {

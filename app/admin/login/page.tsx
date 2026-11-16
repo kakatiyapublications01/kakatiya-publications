@@ -17,12 +17,6 @@ export default function AdminLoginPage() {
   const [submitting, setSubmitting] = useState(false);
   const router = useRouter();
 
-  // Whitelisted admin emails — these skip the Firebase admin claim check
-  const ADMIN_EMAILS = [
-    "sanjay@kakatiyapublications.com",
-    "admin@kakatiyapulse.com",
-  ];
-
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
@@ -30,18 +24,21 @@ export default function AdminLoginPage() {
 
     try {
       const { isAdmin } = await loginAdmin(email, password);
-      const isWhitelisted = ADMIN_EMAILS.includes(email.toLowerCase().trim());
 
-      if (!isAdmin && !isWhitelisted) {
+      if (!isAdmin) {
         setError("Access Denied: Your account does not have administrator privilege claims.");
         setSubmitting(false);
         return;
       }
 
       router.push("/admin/dashboard");
-    } catch (err: any) {
+    } catch (err: unknown) {
       console.error("Login failed:", err);
-      setError(err?.message || "Invalid authentication credentials. Please check and retry.");
+      setError(
+        err instanceof Error
+          ? err.message
+          : "Invalid authentication credentials. Please check and retry."
+      );
       setSubmitting(false);
     }
   };
