@@ -10,9 +10,10 @@ import {
   where,
   orderBy,
 } from "firebase/firestore";
-import { db, auth } from "./config";
+import { db } from "./config";
 import { ensureAdminAuth } from "./auth";
 import { Story, PublishStatus } from "@/types";
+import { resolvePublicStorySlug } from "@/lib/server/story-slug.mjs";
 
 const COLLECTION_NAME = "stories";
 
@@ -64,11 +65,15 @@ export async function getAllStoriesAdmin(): Promise<Story[]> {
 }
 
 export async function getStoryBySlug(slug: string): Promise<Story | null> {
-  const q = query(collection(db, COLLECTION_NAME), where("slug", "==", slug));
-  const snapshot = await getDocs(q);
-  if (snapshot.empty) return null;
-  const docSnap = snapshot.docs[0];
-  return { id: docSnap.id, ...docSnap.data() } as Story;
+  return resolvePublicStorySlug(slug, async (id) => {
+    const snapshot = await getDoc(doc(db, COLLECTION_NAME, id));
+    return snapshot.exists() ? { id: snapshot.id, ...snapshot.data() } as Story : null;
+  }, async (value) => {
+    const snapshot = await getDocs(query(collection(db, COLLECTION_NAME), where("slug", "==", value)));
+    if (snapshot.empty) return null;
+    const result = snapshot.docs[0];
+    return { id: result.id, ...result.data() } as Story;
+  });
 }
 
 function sanitizeData<T extends Record<string, unknown>>(data: T): Record<string, unknown> {

@@ -1,4 +1,5 @@
 import React from "react";
+import Image from "next/image";
 import Link from "next/link";
 import { Header } from "@/components/layout/header";
 import { Footer } from "@/components/layout/footer";
@@ -6,7 +7,9 @@ import { Container } from "@/components/ui/container";
 import { EditorialHeader } from "@/components/ui/typography";
 import { getPublishedStories } from "@/lib/firebase/stories";
 import { pageMetadata } from "@/lib/seo";
-import { FileText, Calendar, ArrowRight } from "lucide-react";
+import { siteConfig } from "@/config/site";
+import { FileText, ArrowRight } from "lucide-react";
+import { StoryShareButtons } from "./[slug]/share-buttons";
 
 export const metadata = pageMetadata({
   title: "Stories & Articles",
@@ -20,6 +23,9 @@ export default async function StoriesPage() {
   const stories = await getPublishedStories();
   const featuredStory = stories.length > 0 ? stories[0] : null;
   const moreStories = stories.slice(1);
+
+  const storyImage = (story: (typeof stories)[number]) =>
+    story.posterUrl || (story as (typeof story & { imageUrl?: string })).imageUrl;
 
   return (
     <div className="min-h-screen flex flex-col bg-white">
@@ -51,6 +57,20 @@ export default async function StoriesPage() {
                 <div className="pb-12 border-b border-[#E5E5E0]">
                   <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center">
                     <div className="lg:col-span-8 space-y-4">
+                      {storyImage(featuredStory) ? (
+                        <Image
+                          src={storyImage(featuredStory)!}
+                          alt={featuredStory.title}
+                          width={1200}
+                          height={675}
+                          className="w-full aspect-[16/9] object-cover"
+                        />
+                      ) : (
+                        <div className="w-full aspect-[16/9] bg-[#F8F7F3] border border-[#E5E5E0] flex items-center justify-center text-[#777] text-sm">
+                          <FileText className="w-6 h-6" aria-hidden="true" />
+                          <span className="sr-only">No story image</span>
+                        </div>
+                      )}
                       <div className="flex items-center gap-2 text-xs">
                         <span className="text-[10px] uppercase font-bold tracking-[0.2em] px-2 py-0.5 bg-[#14532D] text-white">
                           Featured Story
@@ -74,13 +94,12 @@ export default async function StoriesPage() {
                         )}
                       </div>
 
-                      <h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-bold text-[#1C1C1C] hover:text-[#14532D] transition-colors leading-[1.15]">
-                        {featuredStory.title}
-                      </h2>
+                      <Link href={`/stories/${encodeURIComponent(featuredStory.slug || featuredStory.id)}`}><h2 className="font-serif text-3xl sm:text-4xl lg:text-5xl font-bold text-[#1C1C1C] hover:text-[#14532D] transition-colors leading-[1.15]">{featuredStory.title}</h2></Link>
 
                       <p className="text-[#555555] text-base sm:text-lg leading-relaxed max-w-3xl">
                         {featuredStory.excerpt || featuredStory.content}
                       </p>
+                      <StoryShareButtons title={featuredStory.title} url={`${siteConfig.url}/stories/${encodeURIComponent(featuredStory.slug || featuredStory.id)}`} />
                     </div>
 
                     {/* Side Editorial Pull Box */}
@@ -114,6 +133,20 @@ export default async function StoriesPage() {
                         className="space-y-3 pb-6 border-b border-[#E5E5E0] flex flex-col justify-between"
                       >
                         <div className="space-y-2">
+                          {storyImage(story) ? (
+                            <Image
+                              src={storyImage(story)!}
+                              alt={story.title}
+                              width={800}
+                              height={450}
+                              className="w-full aspect-[16/9] object-cover"
+                            />
+                          ) : (
+                            <div className="w-full aspect-[16/9] bg-[#F8F7F3] border border-[#E5E5E0] flex items-center justify-center text-[#777] text-sm">
+                              <FileText className="w-5 h-5" aria-hidden="true" />
+                              <span className="sr-only">No story image</span>
+                            </div>
+                          )}
                           <div className="flex items-center justify-between text-[11px]">
                             <span className="font-bold uppercase tracking-wider text-[#C9A227]">
                               {story.category || "Column"}
@@ -129,14 +162,15 @@ export default async function StoriesPage() {
                             )}
                           </div>
 
-                          <h4 className="font-serif text-xl font-bold text-[#1C1C1C] hover:text-[#14532D] transition-colors leading-snug">
+                          <Link href={`/stories/${encodeURIComponent(story.slug || story.id)}`}><h4 className="font-serif text-xl font-bold text-[#1C1C1C] hover:text-[#14532D] transition-colors leading-snug">
                             {story.title}
-                          </h4>
+                          </h4></Link>
 
                           <p className="text-xs text-[#555555] line-clamp-3 leading-relaxed">
                             {story.excerpt || story.content}
                           </p>
                         </div>
+                        <StoryShareButtons title={story.title} url={`${siteConfig.url}/stories/${encodeURIComponent(story.slug || story.id)}`} />
 
                         <div className="pt-2">
                           <span className="inline-flex items-center gap-1 text-xs font-bold uppercase tracking-wider text-[#14532D] hover:text-[#C9A227] cursor-pointer">

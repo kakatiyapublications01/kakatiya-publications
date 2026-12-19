@@ -12,6 +12,7 @@ import {
   ValidationError,
 } from "@/lib/server/input-validation";
 import { PublishStatus, Story } from "@/types";
+import { reserveStorySlug, releaseStorySlug } from "@/lib/server/story-slug.mjs";
 
 export interface StoryActionResponse {
   success: boolean;
@@ -32,16 +33,30 @@ const STATUSES: readonly PublishStatus[] = ["published", "draft", "archived"];
 function toClientError(err: unknown): string {
   if (err instanceof AuthorizationError) return "Unauthorized.";
   if (err instanceof ValidationError) return err.message;
+  if (err instanceof Error && err.message === "That story URL is already in use.") return err.message;
   return GENERIC_ERROR;
 }
 
-function generateSlug(title: string): string {
-  const base = title
-    .toLowerCase()
-    .replace(/[^\w\s-]/g, "")
-    .trim()
-    .replace(/\s+/g, "-");
-  return `${base || "story"}-${Date.now().toString(36)}`;
+function slugTransaction(transaction: FirebaseFirestore.Transaction) {
+  const reservations = adminDb.collection("storySlugReservations");
+  const stories = adminDb.collection("stories");
+  const observedOwners = new Map<string, string | null>();
+  return {
+    getReservation: async (slug: string) => {
+      const reservation = await transaction.get(reservations.doc(slug));
+      const owner = reservation.exists ? String(reservation.get("storyId")) : null;
+      observedOwners.set(slug, owner);
+      return owner;
+    },
+    getLegacySlugOwner: async (slug: string, exceptId: string) => {
+      const matches = await transaction.get(stories.where("slug", "==", slug).limit(2));
+      return matches.docs.find((doc) => doc.id !== exceptId)?.id ?? null;
+    },
+    setReservation: (slug: string, storyId: string) => transaction.set(reservations.doc(slug), { storyId }),
+    deleteReservation: (slug: string, storyId: string) => {
+      if (observedOwners.get(slug) === storyId) transaction.delete(reservations.doc(slug));
+    },
+  };
 }
 
 export async function createStoryAction(
@@ -73,11 +88,8 @@ export async function createStoryAction(
     const slugInput = optionalString(data?.slug, "Slug", 200);
 
     const now = new Date().toISOString();
-    const slug = slugInput || generateSlug(title);
-
     const docData: Record<string, unknown> = {
       title,
-      slug,
       posterUrl: posterUrl || "",
       content,
       excerpt: excerpt || content.slice(0, 150) + "...",
@@ -89,7 +101,11 @@ export async function createStoryAction(
       updatedAt: now,
     };
 
-    const docRef = await adminDb.collection("stories").add(docData);
+    const docRef = adminDb.collection("stories").doc();
+    await adminDb.runTransaction(async (transaction) => {
+      const slug = await reserveStorySlug(slugTransaction(transaction), title, slugInput, docRef.id);
+      transaction.set(docRef, { ...docData, slug });
+    });
 
     revalidatePath("/");
     revalidatePath("/stories");
@@ -111,15 +127,13 @@ export async function updateStoryAction(
     await requireAdmin(idToken);
 
     const storyId = requiredId(id, "Story ID");
+    const storyRef = adminDb.collection("stories").doc(storyId);
     const updatePayload: Record<string, unknown> = {
       updatedAt: new Date().toISOString(),
     };
 
     if (data?.title !== undefined) {
       updatePayload.title = optionalString(data.title, "Title", 200) ?? "";
-    }
-    if (data?.slug !== undefined) {
-      updatePayload.slug = optionalString(data.slug, "Slug", 200) ?? "";
     }
     if (data?.posterUrl !== undefined) {
       updatePayload.posterUrl = optionalUrl(data.posterUrl, "Poster URL") ?? "";
@@ -143,7 +157,22 @@ export async function updateStoryAction(
       updatePayload.status = optionalEnum(data.status, STATUSES, "Status");
     }
 
-    await adminDb.collection("stories").doc(storyId).update(updatePayload);
+    await adminDb.runTransaction(async (transaction) => {
+      const current = await transaction.get(storyRef);
+      if (!current.exists) throw new ValidationError("Story not found.");
+      const slugTx = slugTransaction(transaction);
+      const previousSlug = current.get("slug");
+      const previousOwner = previousSlug ? await slugTx.getReservation(String(previousSlug)) : null;
+      if (data?.slug !== undefined && data.slug !== current.get("slug")) {
+        const nextSlug = await reserveStorySlug(slugTx, String(data.title || current.get("title") || "story"), optionalString(data.slug, "Slug", 200), storyId);
+        if (previousSlug && previousSlug !== nextSlug && previousOwner === storyId) releaseStorySlug(slugTx, String(previousSlug), storyId);
+        updatePayload.slug = nextSlug;
+      } else if (previousSlug && previousOwner === null) {
+        // Backfill a missing reservation for legacy stories without changing their URL.
+        slugTx.setReservation(String(previousSlug), storyId);
+      }
+      transaction.update(storyRef, updatePayload);
+    });
 
     revalidatePath("/");
     revalidatePath("/stories");
@@ -194,7 +223,18 @@ export async function deleteStoryAction(
     await requireAdmin(idToken);
 
     const storyId = requiredId(id, "Story ID");
-    await adminDb.collection("stories").doc(storyId).delete();
+    const storyRef = adminDb.collection("stories").doc(storyId);
+    await adminDb.runTransaction(async (transaction) => {
+      const story = await transaction.get(storyRef);
+      if (!story.exists) return;
+      const slug = story.get("slug");
+      if (slug) {
+        const slugTx = slugTransaction(transaction);
+        const owner = await slugTx.getReservation(String(slug));
+        if (owner === storyId) releaseStorySlug(slugTx, String(slug), storyId);
+      }
+      transaction.delete(storyRef);
+    });
 
     revalidatePath("/");
     revalidatePath("/stories");
