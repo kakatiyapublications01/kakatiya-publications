@@ -1,11 +1,10 @@
 "use client";
 import React from "react";
 import { Phone, Eye } from "lucide-react";
-
-// TODO: Replace with real analytics API call when live data is ready
-const FAKE_TOTAL_VIEWS = 8301;
+import { useVisitorTracking } from "@/components/use-visitor-tracking";
 
 export function KakatiyaFooter() {
+  const total = useVisitorTracking();
   return (
     <footer className="w-full bg-[#07130c] text-[#FDFBF7] py-12 px-6 border-t border-emerald-900/40">
       <div className="max-w-6xl mx-auto flex flex-col md:flex-row items-center justify-between gap-8 text-center md:text-left">
@@ -21,7 +20,7 @@ export function KakatiyaFooter() {
           <div className="inline-flex items-center gap-2 bg-emerald-950/60 border border-[#C9A227]/30 px-4 py-2 rounded-full">
             <Eye className="w-3.5 h-3.5 text-[#C9A227]" />
             <span className="text-[#C9A227] font-mono font-bold text-sm">
-              {FAKE_TOTAL_VIEWS.toLocaleString()}
+              {total === null ? "…" : total.toLocaleString("en-IN")}
             </span>
             <span className="text-emerald-200/60 text-xs">Total Views</span>
           </div>
