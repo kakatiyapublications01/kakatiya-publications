@@ -24,20 +24,26 @@ function getBrowser(userAgent: string): "Chrome" | "Safari" | "Firefox" | "Edge"
 
 export function LiveVisitorCount() {
   const [count, setCount] = useState<number | null>(null);
+  const [totalVisitors, setTotalVisitors] = useState<number | null>(null);
   const [sessionId, setSessionId] = useState<string>("");
   const pathname = usePathname();
 
   useEffect(() => {
-    try {
-      let id = sessionStorage.getItem("kp_session_id");
-      if (!id) {
-        id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
-        sessionStorage.setItem("kp_session_id", id);
+    let cancelled = false;
+    queueMicrotask(() => {
+      if (cancelled) return;
+      try {
+        let id = sessionStorage.getItem("kp_session_id");
+        if (!id) {
+          id = `sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+          sessionStorage.setItem("kp_session_id", id);
+        }
+        setSessionId(id);
+      } catch {
+        setSessionId(`sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
       }
-      setSessionId(id);
-    } catch (e) {
-      setSessionId(`sess_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`);
-    }
+    });
+    return () => { cancelled = true; };
   }, []);
 
   const sendHeartbeat = useCallback(async () => {
@@ -50,7 +56,7 @@ export function LiveVisitorCount() {
         const parsed: StoredVisitor = JSON.parse(storedVisitor);
         if (parsed?.visitorId) visitorId = parsed.visitorId;
       }
-    } catch (e) {
+    } catch {
       // Ignore
     }
 
@@ -79,6 +85,9 @@ export function LiveVisitorCount() {
         if (typeof active === "number") {
           setCount(active);
         }
+        if (typeof data.totalVisitors === "number") {
+          setTotalVisitors(data.totalVisitors);
+        }
       }
     } catch (err) {
       console.warn("Live heartbeat error:", err);
@@ -87,7 +96,7 @@ export function LiveVisitorCount() {
 
   useEffect(() => {
     if (!sessionId) return;
-    sendHeartbeat();
+    const initialHeartbeat = setTimeout(sendHeartbeat, 0);
 
     const interval = setInterval(() => {
       sendHeartbeat();
@@ -101,12 +110,13 @@ export function LiveVisitorCount() {
 
     document.addEventListener("visibilitychange", handleVisibilityChange);
     return () => {
+      clearTimeout(initialHeartbeat);
       clearInterval(interval);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
     };
   }, [sessionId, sendHeartbeat]);
 
-  if (count === null || count < 1) {
+  if ((count === null || count < 1) && totalVisitors === null) {
     return null;
   }
 
@@ -114,9 +124,16 @@ export function LiveVisitorCount() {
 
   return (
     <span className="inline-flex items-center gap-1.5 text-xs text-[#555555] font-sans">
-      <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#166534]" />
-      <span className="font-semibold text-[#14532D]">{count}</span>
-      <span>{label}</span>
+      {totalVisitors !== null && (
+        <span><span className="font-semibold text-[#14532D]">{totalVisitors.toLocaleString("en-IN")}</span> total visitors</span>
+      )}
+      {count !== null && count > 0 && (
+        <>
+          <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#166534]" />
+          <span className="font-semibold text-[#14532D]">{count}</span>
+          <span>{label}</span>
+        </>
+      )}
     </span>
   );
 }

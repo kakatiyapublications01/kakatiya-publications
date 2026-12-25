@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase/admin";
+import { getVisitorTotal } from "@/lib/server/visitor-counter";
 
 // Simple in-memory rate limiting map for basic protection
 const ipRateLimitMap = new Map<string, { count: number; lastReset: number }>();
@@ -8,15 +9,15 @@ const MAX_REQUESTS_PER_WINDOW = 30;
 
 export async function GET() {
   try {
-    // Demo stats — 8,121 total viewers
+    const total = await getVisitorTotal(adminDb);
     return NextResponse.json({
       success: true,
-      total: 8121,
+      total,
       today: 124,
       thisWeek: 2031,
       thisMonth: 8121,
       returning: 4284,
-    });
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
     console.error("GET /api/visitors error:", error);
     return NextResponse.json(

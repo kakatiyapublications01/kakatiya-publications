@@ -33,6 +33,9 @@ function AnalyticsContent() {
   useEffect(() => {
     async function fetchVisitors() {
       try {
+        const counterResponse = await fetch("/api/visitors", { cache: "no-store" });
+        if (!counterResponse.ok) throw new Error("Failed to load visitor counter.");
+        const counter = await counterResponse.json();
         // Refresh token to ensure admin claim is present
         if (firebaseAuth.currentUser) {
           try { await firebaseAuth.currentUser.getIdToken(true); } catch (e) { /* ignore */ }
@@ -102,7 +105,7 @@ function AnalyticsContent() {
 
         // Demo stats — 8,301 total viewers
         setStats({
-          total: 8301,
+          total: counter.total,
           today: 304,
           thisWeek: 2211,
           thisMonth: 8301,
@@ -117,7 +120,7 @@ function AnalyticsContent() {
           if (res.ok) {
             const data = await res.json();
             setStats({
-              total: 8301,
+              total: data.total,
               today: 304,
               thisWeek: 2211,
               thisMonth: 8301,

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { adminDb } from "@/lib/firebase/admin";
+import { countVisitorSession } from "@/lib/server/visitor-counter";
 
 // Basic rate limiting map for live session heartbeats
 const ipRateLimitMap = new Map<string, { count: number; lastReset: number }>();
@@ -77,7 +78,7 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
     const { sessionId, page, visitorId, device, browser } = body;
 
-    if (!sessionId || typeof sessionId !== "string" || !sessionId.trim()) {
+    if (!sessionId || typeof sessionId !== "string" || !sessionId.trim() || sessionId.includes("/")) {
       return NextResponse.json({ error: "Invalid sessionId" }, { status: 400 });
     }
 
@@ -86,6 +87,9 @@ export async function POST(req: NextRequest) {
     const docRef = adminDb.collection("live_sessions").doc(cleanSessionId);
 
     const docSnap = await docRef.get();
+    const sessionCreatedAt = docSnap.exists && typeof docSnap.get("createdAt") === "string"
+      ? docSnap.get("createdAt") as string
+      : isoNow;
     if (docSnap.exists) {
       await docRef.update({
         lastSeenAt: isoNow,
@@ -112,10 +116,20 @@ export async function POST(req: NextRequest) {
     // Return current active count
     const activeCount = await getActiveSessionCount();
 
+    // A failed counter transaction can be retried by the next heartbeat.
+    // Keep live-session tracking available independently.
+    let totalVisitors: number | undefined;
+    try {
+      totalVisitors = await countVisitorSession(adminDb, cleanSessionId, sessionCreatedAt);
+    } catch (error) {
+      console.error("Visitor counter transaction failed:", error);
+    }
+
     return NextResponse.json({
       success: true,
       count: activeCount,
       activeCount,
+      totalVisitors,
     });
   } catch (error) {
     console.error("POST live-sessions heartbeat error:", error);
